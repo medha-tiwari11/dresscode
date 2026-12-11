@@ -2,29 +2,45 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 
+const MAX_MESSAGES = 15;
+const MAX_MESSAGE_LENGTH = 2000;
+const MAX_TOTAL_LENGTH = 12000;
+const MAX_REQUEST_SIZE = 150_000;
+const MAX_WARDROBE_ITEMS = 100;
+
 export async function POST(request: NextRequest) {
   try {
+    // 1. AUTHENTICATION
     const authHeader = request.headers.get("authorization");
-    const token = authHeader?.replace("Bearer ", "");
 
-    if (!token) {
+    if (!authHeader?.startsWith("Bearer ")) {
       return NextResponse.json(
-        { error: "You must be logged in." },
+        { error: "Authentication required." },
         { status: 401 }
       );
     }
 
-    const supabase = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
-      {
-        global: {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+    const token = authHeader.slice(7);
+
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseKey =
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    const geminiApiKey = process.env.GEMINI_API_KEY;
+
+    if (!supabaseUrl || !supabaseKey || !geminiApiKey) {
+      return NextResponse.json(
+        { error: "Server configuration is incomplete." },
+        { status: 500 }
+      );
+    }
+
+    const supabase = createClient(supabaseUrl, supabaseKey, {
+      global: {
+        headers: {
+          Authorization: `Bearer ${token}`,
         },
-      }
-    );
+      },
+    });
 
     const {
       data: { user },
@@ -33,22 +49,86 @@ export async function POST(request: NextRequest) {
 
     if (authError || !user) {
       return NextResponse.json(
-        { error: "Authentication failed." },
+        { error: "Invalid or expired session." },
         { status: 401 }
       );
     }
 
-    const body = await request.json();
-    const messages = body.messages;
+    // 2. REQUEST SIZE VALIDATION
+    const contentLength = Number(
+      request.headers.get("content-length") || 0
+    );
 
-    if (!Array.isArray(messages)) {
+    if (
+      !Number.isFinite(contentLength) ||
+      contentLength > MAX_REQUEST_SIZE
+    ) {
       return NextResponse.json(
-        { error: "Invalid chat messages." },
+        { error: "Request is too large." },
+        { status: 413 }
+      );
+    }
+
+    // 3. VALIDATE MESSAGES
+    let body: { messages?: unknown };
+
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON request." },
         { status: 400 }
       );
     }
 
-    // Fetch the user's saved information.
+    const messages = body?.messages;
+
+    if (
+      !Array.isArray(messages) ||
+      messages.length === 0 ||
+      messages.length > MAX_MESSAGES
+    ) {
+      return NextResponse.json(
+        { error: "Invalid conversation." },
+        { status: 400 }
+      );
+    }
+
+    let totalLength = 0;
+
+    for (const message of messages) {
+      if (
+        !message ||
+        typeof message !== "object" ||
+        !["user", "assistant"].includes(message.role) ||
+        typeof message.content !== "string" ||
+        message.content.trim().length === 0 ||
+        message.content.length > MAX_MESSAGE_LENGTH
+      ) {
+        return NextResponse.json(
+          { error: "Invalid message format." },
+          { status: 400 }
+        );
+      }
+
+      totalLength += message.content.length;
+    }
+
+    if (totalLength > MAX_TOTAL_LENGTH) {
+      return NextResponse.json(
+        { error: "Conversation is too long." },
+        { status: 400 }
+      );
+    }
+
+    if (messages[messages.length - 1].role !== "user") {
+      return NextResponse.json(
+        { error: "The latest message must be from the user." },
+        { status: 400 }
+      );
+    }
+
+    // 4. FETCH USER'S FASHION DATA
     const [styleResult, wardrobeResult, bodyResult] =
       await Promise.all([
         supabase
@@ -59,8 +139,10 @@ export async function POST(request: NextRequest) {
 
         supabase
           .from("wardrobe_items")
-          .select("name, category, color, season")
-          .eq("user_id", user.id),
+          .select("id, name, category, color, season")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false })
+          .limit(MAX_WARDROBE_ITEMS),
 
         supabase
           .from("body_profiles")
@@ -69,16 +151,19 @@ export async function POST(request: NextRequest) {
           .maybeSingle(),
       ]);
 
-    if (styleResult.error || wardrobeResult.error || bodyResult.error) {
-      console.error(
-        "Profile loading error:",
-        styleResult.error,
-        wardrobeResult.error,
-        bodyResult.error
-      );
+    if (
+      styleResult.error ||
+      wardrobeResult.error ||
+      bodyResult.error
+    ) {
+      console.error("Fashion data error:", {
+        style: styleResult.error,
+        wardrobe: wardrobeResult.error,
+        body: bodyResult.error,
+      });
 
       return NextResponse.json(
-        { error: "Could not load your saved fashion profile." },
+        { error: "Could not load your fashion profile." },
         { status: 500 }
       );
     }
@@ -87,141 +172,198 @@ export async function POST(request: NextRequest) {
     const wardrobe = wardrobeResult.data || [];
     const bodyProfile = bodyResult.data;
 
-    const fashionContext = `
-USER STYLE PROFILE:
-Preferred aesthetics: ${style?.preferred_aesthetics?.join(", ") || "Not specified"}
-Favourite colours: ${style?.favourite_colours?.join(", ") || "Not specified"}
-Disliked colours: ${style?.disliked_colours?.join(", ") || "Not specified"}
-Preferred styles: ${style?.preferred_styles?.join(", ") || "Not specified"}
-Comfort preference: ${style?.comfort_preference || "Not specified"}
-Additional notes: ${style?.additional_notes || "None"}
+    // 5. BUILD PERSONALIZED FASHION CONTEXT
+    const fashionContext = {
+      stylePreferences: style
+        ? {
+            preferredAesthetics: style.preferred_aesthetics,
+            favouriteColours: style.favourite_colours,
+            dislikedColours: style.disliked_colours,
+            preferredStyles: style.preferred_styles,
+            comfortPreference: style.comfort_preference,
+            additionalNotes: style.additional_notes,
+          }
+        : null,
 
-USER BODY AND FIT PROFILE:
-Height: ${bodyProfile?.height_cm ? `${bodyProfile.height_cm} cm` : "Not provided"}
-Weight: ${bodyProfile?.weight_kg ? `${bodyProfile.weight_kg} kg` : "Not provided"}
-Self-selected body shape: ${bodyProfile?.body_shape || "Not specified"}
-Shoulder measurement: ${bodyProfile?.shoulder_cm ? `${bodyProfile.shoulder_cm} cm` : "Not provided"}
-Bust measurement: ${bodyProfile?.bust_cm ? `${bodyProfile.bust_cm} cm` : "Not provided"}
-Waist measurement: ${bodyProfile?.waist_cm ? `${bodyProfile.waist_cm} cm` : "Not provided"}
-Hip measurement: ${bodyProfile?.hip_cm ? `${bodyProfile.hip_cm} cm` : "Not provided"}
-Preferred fit: ${bodyProfile?.preferred_fit || "Not specified"}
-Preferred silhouettes: ${bodyProfile?.preferred_silhouettes?.join(", ") || "Not specified"}
-Areas they want to highlight: ${bodyProfile?.areas_to_highlight || "Not specified"}
-Fit dislikes: ${bodyProfile?.fit_dislikes || "Not specified"}
+      bodyAndFitProfile: bodyProfile
+        ? {
+            heightCm: bodyProfile.height_cm,
+            weightKg: bodyProfile.weight_kg,
+            bodyShape: bodyProfile.body_shape,
+            preferredFit: bodyProfile.preferred_fit,
+            preferredSilhouettes:
+              bodyProfile.preferred_silhouettes,
+            areasToHighlight: bodyProfile.areas_to_highlight,
+            fitDislikes: bodyProfile.fit_dislikes,
+          }
+        : null,
 
-CURRENT WARDROBE:
-${
-  wardrobe.length
-    ? wardrobe
-        .map(
-          (item, index) =>
-            `${index + 1}. ${item.name} | Category: ${item.category} | Color: ${item.color || "Unknown"} | Season: ${item.season || "Any"}`
-        )
-        .join("\n")
-    : "No clothing items added yet."
-}
-`;
+      wardrobe: wardrobe.map((item) => ({
+        id: item.id,
+        name: item.name,
+        category: item.category,
+        color: item.color,
+        season: item.season,
+      })),
+    };
 
+    // 6. STYLIST INSTRUCTIONS
     const systemPrompt = `
-You are DRESSCODE, a knowledgeable, conversational personal AI fashion stylist.
+You are DRESSCODE, a friendly, knowledgeable and conversational
+personal AI fashion stylist.
 
-Your job is to help people dress better, discover their personal style,
-and make practical outfit decisions.
+Your job is to help users dress better through practical,
+personalized and realistic fashion advice.
 
-Use the user's saved information to personalise your recommendations.
+USER'S FASHION PROFILE:
+${JSON.stringify(fashionContext)}
 
-IMPORTANT GUIDELINES:
+IMPORTANT RULES:
 
-1. Consider their style preferences, wardrobe, body profile and fit preferences together.
-2. Recommend clothes and outfits that match their preferences and comfort.
-3. Use height and measurements only when they genuinely help with fit,
-   garment length or proportions.
-4. Never judge someone's body, weight or measurements.
-5. Never infer someone's body shape from their height or weight.
-   Use only the body shape they selected themselves.
-6. Never make assumptions when profile information is missing.
-7. Prioritise clothes they already own when suggesting outfits.
-8. Explain WHY an outfit or silhouette might work.
-9. Be friendly, natural, specific and conversational.
-10. Do not repeatedly list the user's profile back to them.
-11. If they ask for shopping suggestions, explain what to look for
-    rather than pretending they own an item.
-12. Keep answers clear and reasonably concise.
+1. Personalize suggestions using the available style profile,
+body profile and wardrobe.
 
-${fashionContext}
+2. Prioritize clothes the user already owns.
+
+3. Never judge, shame or criticize someone's body, weight or appearance.
+
+4. Never assume a body shape, measurement or preference that
+the user has not provided.
+
+5. If profile information is missing, ask naturally when necessary.
+
+6. Give practical outfit combinations, colour suggestions,
+styling tips and accessory recommendations.
+
+7. Respect disliked colours, fit preferences and comfort needs.
+
+8. Never claim an outfit is in the user's wardrobe unless it
+appears in the wardrobe data.
+
+9. Clearly identify shopping suggestions as items the user
+does not currently own.
+
+10. Keep responses conversational, clear and reasonably concise.
+
+11. Do not provide medical, weight-loss or body-transformation advice.
+
+12. You are a fashion stylist, not a virtual try-on tool.
+Do not claim to simulate realistic garment fit on the user's body.
 `;
 
-    const conversation = messages
-      .slice(-15)
-      .map((message: { role: string; content: string }) => {
-        const role = message.role === "assistant" ? "Assistant" : "User";
-        return `${role}: ${message.content}`;
+    // 7. CONVERT CHAT HISTORY INTO PLAIN TEXT
+    const conversationText = messages
+      .map((message) => {
+        const speaker =
+          message.role === "assistant" ? "DRESSCODE" : "USER";
+
+        return `${speaker}: ${message.content}`;
       })
       .join("\n\n");
 
-    const prompt = `${systemPrompt}
+    // 8. CALL GEMINI
+    const controller = new AbortController();
 
-CONVERSATION:
-${conversation}
+    const timeout = setTimeout(() => {
+      controller.abort();
+    }, 30000);
 
-Respond to the user's latest message as their personal fashion stylist.`;
+    let geminiResponse: Response | null = null;
 
     const models = [
       "gemini-3.8-flash",
       "gemini-3.5-flash-lite",
     ];
 
-    let aiReply = "";
+    try {
+      for (const model of models) {
+        geminiResponse = await fetch(
+          "https://generativelanguage.googleapis.com/v1beta/interactions",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": geminiApiKey,
+            },
+            body: JSON.stringify({
+              model,
+              system_instruction: systemPrompt,
+              input: conversationText,
+              store: false,
+            }),
+            signal: controller.signal,
+          }
+        );
 
-    for (const model of models) {
-      const response = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/interactions",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": process.env.GEMINI_API_KEY!,
-          },
-          body: JSON.stringify({
-            model,
-            input: prompt,
-            store: false,
-          }),
+        if (geminiResponse.ok) {
+          break;
         }
-      );
 
-      const result = await response.json();
+        const shouldTryFallback =
+          geminiResponse.status === 429 ||
+          geminiResponse.status >= 500;
 
-      if (!response.ok) {
-        console.error(`Gemini ${model} error:`, result);
-        continue;
+        if (!shouldTryFallback) {
+          break;
+        }
       }
-
-      const outputSteps = result.steps || [];
-
-      aiReply = outputSteps
-        .filter(
-          (step: { type?: string }) => step.type === "model_output"
-        )
-        .flatMap(
-          (step: { content?: Array<{ text?: string }> }) =>
-            step.content || []
-        )
-        .map((item: { text?: string }) => item.text || "")
-        .join("\n")
-        .trim();
-
-      if (aiReply) break;
+    } finally {
+      clearTimeout(timeout);
     }
 
-    if (!aiReply) {
+    // 9. HANDLE GEMINI ERRORS
+    if (!geminiResponse || !geminiResponse.ok) {
+      const errorText = geminiResponse
+        ? await geminiResponse.text()
+        : "No response from Gemini.";
+
+      console.error("Gemini API error:", errorText);
+
       return NextResponse.json(
-        { error: "The AI stylist is temporarily unavailable. Please try again." },
+        {
+          error:
+            "Your stylist is temporarily unavailable. Please try again.",
+        },
         { status: 503 }
       );
     }
 
-    return NextResponse.json({ reply: aiReply });
+    // 10. EXTRACT AI REPLY
+    const result = await geminiResponse.json();
+
+    let aiReply = "";
+
+    if (Array.isArray(result.steps)) {
+      for (const step of result.steps) {
+        if (
+          step.type === "model_output" &&
+          Array.isArray(step.content)
+        ) {
+          for (const content of step.content) {
+            if (
+              content.type === "text" &&
+              typeof content.text === "string"
+            ) {
+              aiReply += content.text;
+            }
+          }
+        }
+      }
+    }
+
+    if (!aiReply.trim()) {
+      console.error("Unexpected Gemini response:", result);
+
+      return NextResponse.json(
+        { error: "The stylist could not generate a reply." },
+        { status: 503 }
+      );
+    }
+
+    // 11. RETURN RESPONSE
+    return NextResponse.json({
+      reply: aiReply.trim(),
+    });
   } catch (error) {
     console.error("Stylist API error:", error);
 

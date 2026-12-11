@@ -18,7 +18,7 @@ export default function LoginPage() {
     setLoading(true);
     setMessage("");
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
@@ -29,7 +29,15 @@ export default function LoginPage() {
       return;
     }
 
-    router.push("/wardrobe");
+    const onboardingCompleted =
+      data.user.user_metadata?.onboarding_completed;
+
+    if (onboardingCompleted === false) {
+      router.push("/onboarding");
+    } else {
+      router.push("/");
+    }
+
     router.refresh();
   }
 

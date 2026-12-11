@@ -2,6 +2,7 @@
 "use client";
 
 import { useState } from "react";
+import { supabase } from "@/lib/supabase";
 
 type ClothingItem = {
   id: string;
@@ -64,10 +65,20 @@ export default function AddClothing({
       try {
         const base64 = dataUrl.split(",")[1];
 
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
+
+        if (sessionError || !session) {
+          throw new Error("Please log in again to analyse clothing.");
+        }
+
         const response = await fetch("/api/analyze-clothing", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
           },
           body: JSON.stringify({
             image: base64,
@@ -85,12 +96,14 @@ export default function AddClothing({
 
         setAnalysis(result);
         setName(result.name || "");
+
         setCategory(
           ["Tops", "Bottoms", "Dresses", "Outerwear", "Shoes", "Accessories"]
             .includes(result.category)
             ? result.category
             : "Tops"
         );
+
         setColor(result.color || "Other");
 
         const detectedSeason = result.season?.toLowerCase();

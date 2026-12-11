@@ -37,25 +37,11 @@ const categories = [
 ];
 
 const colors = [
-  "Black",
-  "White",
-  "Beige",
-  "Brown",
-  "Blue",
-  "Green",
-  "Pink",
-  "Red",
-  "Yellow",
-  "Grey",
-  "Other",
+  "Black", "White", "Beige", "Brown", "Blue",
+  "Green", "Pink", "Red", "Yellow", "Grey", "Other",
 ];
 
-const seasons = [
-  "All seasons",
-  "Summer",
-  "Winter",
-  "Monsoon",
-];
+const seasons = ["All seasons", "Summer", "Winter", "Monsoon"];
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -68,9 +54,7 @@ function getErrorMessage(error: unknown): string {
       details.details,
       details.hint,
       details.code,
-    ]
-      .filter(Boolean)
-      .join(" | ");
+    ].filter(Boolean).join(" | ");
 
     if (message) return message;
 
@@ -86,16 +70,6 @@ function getErrorMessage(error: unknown): string {
 
 export default function WardrobePage() {
   const router = useRouter();
-  async function handleLogout() {
-  const { error } = await supabase.auth.signOut();
-
-  if (error) {
-    alert(error.message);
-    return;
-  }
-
-  router.replace("/login");
-}
 
   const [clothes, setClothes] = useState<ClothingItem[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -110,7 +84,17 @@ export default function WardrobePage() {
   const [editColor, setEditColor] = useState("Black");
   const [editSeason, setEditSeason] = useState("All seasons");
 
-  // Upload an image to Supabase Storage.
+  async function handleLogout() {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      alert(error.message);
+      return;
+    }
+
+    router.replace("/login");
+  }
+
   async function uploadImage(
     image: string,
     userId: string,
@@ -134,7 +118,6 @@ export default function WardrobePage() {
     return path;
   }
 
-  // Get a temporary URL for a private image.
   async function getImageUrl(path: string | null): Promise<string> {
     if (!path) return "";
 
@@ -147,7 +130,6 @@ export default function WardrobePage() {
     return data.signedUrl;
   }
 
-  // Migrate old browser-saved wardrobe items.
   async function migrateOldWardrobe(userId: string) {
     const saved = localStorage.getItem(STORAGE_KEY);
 
@@ -168,7 +150,6 @@ export default function WardrobePage() {
     for (let index = 0; index < oldClothes.length; index++) {
       const item = oldClothes[index];
 
-      // Check if this item already exists for this user.
       const { data: existing, error: checkError } = await supabase
         .from("wardrobe_items")
         .select("id")
@@ -177,14 +158,10 @@ export default function WardrobePage() {
         .maybeSingle();
 
       if (checkError) throw checkError;
-
       if (existing) continue;
 
       let newId = item.id;
-      let imagePath = "";
-
-      // Upload the original image.
-      imagePath = await uploadImage(item.image, userId, newId);
+      let imagePath = await uploadImage(item.image, userId, newId);
 
       const insertItem = async (id: string, path: string) => {
         return await supabase
@@ -202,14 +179,12 @@ export default function WardrobePage() {
 
       let { error: insertError } = await insertItem(newId, imagePath);
 
-      // Handle a primary-key conflict by generating a new ID.
       if (insertError?.code === "23505") {
         await supabase.storage
           .from("wardrobe-images")
           .remove([imagePath]);
 
         newId = crypto.randomUUID();
-
         imagePath = await uploadImage(item.image, userId, newId);
 
         const retry = await insertItem(newId, imagePath);
@@ -224,12 +199,8 @@ export default function WardrobePage() {
         throw insertError;
       }
 
-      // Update the local backup only if the ID changed.
       if (newId !== item.id) {
-        oldClothes[index] = {
-          ...item,
-          id: newId,
-        };
+        oldClothes[index] = { ...item, id: newId };
 
         localStorage.setItem(
           STORAGE_KEY,
@@ -238,7 +209,6 @@ export default function WardrobePage() {
       }
     }
 
-    // Verify that every old item exists in the database.
     if (oldClothes.length > 0) {
       const ids = [...new Set(oldClothes.map((item) => item.id))];
 
@@ -254,11 +224,8 @@ export default function WardrobePage() {
         throw new Error("Not all clothing items could be migrated.");
       }
     }
-
-    // The original localStorage backup is intentionally preserved.
   }
 
-  // Load the logged-in user's wardrobe.
   async function loadWardrobe() {
     setPageError("");
     setLoaded(false);
@@ -310,7 +277,6 @@ export default function WardrobePage() {
     loadWardrobe();
   }, []);
 
-  // Add a new clothing item.
   async function addClothing(item: ClothingItem) {
     const { data: authData, error: authError } =
       await supabase.auth.getUser();
@@ -324,11 +290,7 @@ export default function WardrobePage() {
 
     const userId = authData.user.id;
 
-    const imagePath = await uploadImage(
-      item.image,
-      userId,
-      item.id
-    );
+    const imagePath = await uploadImage(item.image, userId, item.id);
 
     const { error } = await supabase
       .from("wardrobe_items")
@@ -358,7 +320,6 @@ export default function WardrobePage() {
     ]);
   }
 
-  // Delete a clothing item.
   async function deleteClothing(id: string) {
     const { data: authData, error: authError } =
       await supabase.auth.getUser();
@@ -400,7 +361,6 @@ export default function WardrobePage() {
     );
   }
 
-  // Start editing an item.
   function startEditing(item: ClothingItem) {
     setEditingId(item.id);
     setEditName(item.name);
@@ -409,7 +369,6 @@ export default function WardrobePage() {
     setEditSeason(item.season);
   }
 
-  // Save edited details.
   async function saveEdit() {
     if (!editName.trim()) {
       alert("Please enter a clothing name.");
@@ -502,17 +461,17 @@ export default function WardrobePage() {
       <div className="mx-auto max-w-7xl">
 
         <div className="flex items-center justify-between">
-  <a href="/" className="text-sm underline">
-    Back to home
-  </a>
+          <a href="/" className="text-sm underline">
+            Back to home
+          </a>
 
-  <button
-    onClick={handleLogout}
-    className="rounded-full border border-[#dedbd3] bg-white px-5 py-2 text-sm transition hover:bg-[#292722] hover:text-white"
-  >
-    Log out
-  </button>
-</div>
+          <button
+            onClick={handleLogout}
+            className="rounded-full border border-[#dedbd3] bg-white px-5 py-2 text-sm transition hover:bg-[#292722] hover:text-white"
+          >
+            Log out
+          </button>
+        </div>
 
         <div className="mt-8">
           <p className="text-sm uppercase tracking-[0.3em] text-[#8b8376]">
@@ -526,14 +485,22 @@ export default function WardrobePage() {
           <p className="mt-3 text-[#777166]">
             Every piece you own, organised in one place.
           </p>
-          <div className="mt-6">
-  <a
-    href="/outfits"
-    className="inline-block rounded-full bg-[#292722] px-7 py-3 text-sm text-white transition hover:bg-[#514d43]"
-  >
-    Open Outfit Builder →
-  </a>
-</div>
+
+          <div className="mt-6 flex flex-wrap gap-3">
+            <a
+              href="/outfits"
+              className="inline-block rounded-full bg-[#292722] px-7 py-3 text-sm text-white transition hover:bg-[#514d43]"
+            >
+              Open Outfit Builder →
+            </a>
+
+            <a
+              href="/planner"
+              className="inline-block rounded-full border border-[#292722] px-7 py-3 text-sm text-[#292722] transition hover:bg-[#292722] hover:text-white"
+            >
+              Open Outfit Planner →
+            </a>
+          </div>
         </div>
 
         {pageError && (
@@ -551,7 +518,6 @@ export default function WardrobePage() {
         )}
 
         {/* DASHBOARD */}
-
         <section className="mt-12">
           <div className="mb-6">
             <p className="text-xs uppercase tracking-[0.25em] text-[#8b8376]">
@@ -564,7 +530,6 @@ export default function WardrobePage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-
             <div className="rounded-2xl bg-[#292722] p-6 text-white">
               <p className="text-sm text-[#d2cabe]">Total items</p>
               <p className="mt-4 text-4xl font-semibold">
@@ -596,11 +561,9 @@ export default function WardrobePage() {
                 ).length}
               </p>
             </div>
-
           </div>
 
           {/* CATEGORY BREAKDOWN */}
-
           <div className="mt-8 rounded-2xl border border-[#e5e0d7] bg-white p-7">
             <h3 className="text-xl font-semibold">
               Category Breakdown
@@ -635,11 +598,9 @@ export default function WardrobePage() {
         </section>
 
         {/* ADD CLOTHING */}
-
         <AddClothing onAdd={addClothing} />
 
         {/* COLLECTION */}
-
         <section className="mt-16">
           <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
             <div>
@@ -788,7 +749,6 @@ export default function WardrobePage() {
             </div>
           )}
         </section>
-
       </div>
     </main>
   );
