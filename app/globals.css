@@ -1,26 +1,177 @@
+
 @import "tailwindcss";
 
+/* =================================
+   DRESSCODE - GLOBAL STYLES
+================================= */
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #F8F6F2;
+  --foreground: #292722;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
+  margin: 0;
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+}
+
+/* =================================
+   DOODLE BASE STYLES
+================================= */
+
+.hero-section {
+  isolation: isolate;
+}
+
+.doodle {
+  position: absolute;
+  z-index: 1;
+  color: #A99B88;
+  pointer-events: none;
+  overflow: visible;
+}
+
+/* =================================
+   INDIVIDUAL DOODLE POSITIONS
+================================= */
+
+.sparkle-one {
+  width: 55px;
+  top: 17%;
+  left: 12%;
+  animation: float 5s ease-in-out infinite;
+}
+
+.hanger {
+  width: 105px;
+  top: 35%;
+  right: 10%;
+  animation: sway 7s ease-in-out infinite;
+}
+
+.bow {
+  width: 85px;
+  bottom: 15%;
+  left: 13%;
+  animation: float 6s ease-in-out infinite;
+  animation-delay: 1s;
+}
+
+.small-star {
+  width: 30px;
+  bottom: 22%;
+  right: 19%;
+  animation: twinkle 4s ease-in-out infinite;
+}
+
+/* =================================
+   ANIMATION KEYFRAMES
+================================= */
+
+@keyframes float {
+  0%, 100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-16px);
+  }
+}
+
+@keyframes sway {
+  0%, 100% {
+    transform: rotate(-9deg) translateY(0);
+  }
+
+  50% {
+    transform: rotate(9deg) translateY(-10px);
+  }
+}
+
+@keyframes twinkle {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.85) rotate(0deg);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.15) rotate(20deg);
+  }
+}
+
+/* =================================
+   FEATURE HOVER EFFECT
+================================= */
+
+.feature-card {
+  transition: transform 0.35s ease;
+}
+
+.feature-card:hover {
+  transform: translateY(-5px);
+}
+
+/* =================================
+   RESPONSIVE DESIGN
+================================= */
+
+@media (max-width: 768px) {
+  .hero-section {
+    min-height: 650px;
+  }
+
+  .sparkle-one {
+    width: 35px;
+    top: 12%;
+    left: 7%;
+  }
+
+  .hanger {
+    width: 65px;
+    top: 15%;
+    right: 5%;
+  }
+
+  .bow {
+    width: 55px;
+    bottom: 8%;
+    left: 5%;
+  }
+
+  .small-star {
+    width: 23px;
+    bottom: 12%;
+    right: 8%;
+  }
+}
+
+/* =================================
+   ACCESSIBILITY
+================================= */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
